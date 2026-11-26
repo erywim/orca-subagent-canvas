@@ -298,6 +298,29 @@ test('claude: a session with only subagents still has a root card', () => {
   }
 })
 
+test("claude: project folder names use Claude's 200-character truncation and hash", () => {
+  const home = mkdtempSync(join(tmpdir(), 'subagent-canvas-claude-long-'))
+  try {
+    const now = Date.now()
+    const cwd = '/workspace/' + 'nested-project-folder/'.repeat(10) + 'app'
+    const expected =
+      '-workspace-nested-project-folder-nested-project-folder-nested-project-folder-nested-project-folder-nested-project-folder-nested-project-folder-nested-project-folder-nested-project-folder-nested-projec-ok3nim'
+    assert.equal(claudeProjectDirName(cwd), expected)
+
+    // Build the folder using Claude's name, not ours, so the lookup cannot pass by construction.
+    const projectDir = join(home, 'projects', expected)
+    const sessionId = '77777777-6666-5555-4444-333333333333'
+    mkdirSync(join(projectDir, sessionId, 'subagents'), { recursive: true })
+    writeFileSync(join(projectDir, sessionId, 'custom-title.json'), '{"customTitle":"Long path"}')
+
+    const store = new ClaudeStore({ home, now: () => now, staleMs: 120_000 })
+    assert.equal(store.choices(cwd)[0]?.title, 'Long path')
+    assert.deepEqual(store.watchDirs(cwd), [projectDir])
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
 test('claude: Workflow labels expose a numbered subagent identity only for subagent-N', () => {
   assert.equal(workflowSubagentKey('subagent-3:清晨(再输出)'), 'subagent-3')
   assert.equal(workflowSubagentKey('subagent-3:清晨(睡60s)'), 'subagent-3')

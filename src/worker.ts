@@ -63,6 +63,18 @@ function isSessionStateFile(name: string): boolean {
   )
 }
 
+/**
+ * Orca reports a WSL workspace as a local one, but its files and harness stores live inside the
+ * distro. Reading this machine's home would silently show nothing, so say why instead.
+ */
+export function isWslWorkspacePath(workspacePath: string): boolean {
+  const normalized = workspacePath
+    .replace(/^\\\\\?\\UNC\\/i, '\\\\')
+    .replace(/\//g, '\\')
+    .toLowerCase()
+  return normalized.startsWith('\\\\wsl.localhost\\') || normalized.startsWith('\\\\wsl$\\')
+}
+
 type FocusContext = {
   workspaceId?: string
   branch: string
@@ -682,6 +694,14 @@ class Engine {
       return {
         ...base,
         notice: 'Orca did not report a path for this workspace, so its sessions cannot be found.'
+      }
+    }
+    if (isWslWorkspacePath(workspace.path)) {
+      this.rememberCanvasRoots([], false)
+      return {
+        ...base,
+        notice:
+          'This workspace runs in WSL. Subagent Canvas reads the session stores of this machine, not the distro’s.'
       }
     }
     const agents = await this.readAgents(workspaceId, input.force === true)

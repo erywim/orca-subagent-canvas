@@ -14,7 +14,7 @@ directly; it never asks an agent for anything.
 
 ## Install
 
-Requires Orca 1.4.248 or newer and Claude Code and/or DeepSeek Harness on the same machine.
+Requires Orca 1.4.260 or newer and Claude Code and/or DeepSeek Harness on the same machine.
 
 From a folder:
 
@@ -34,9 +34,11 @@ the plugin bundles no data, makes no network calls, and sends nothing anywhere.
 
 The visible-tab reader uses Orca's local state database. If another Orca version changes that
 schema, the canvas says so and falls back to every open session. Remote/SSH workspaces are not
-read, and two separate OS windows follow the focused one. The plugin has been developed and
-verified on macOS; the Windows and Linux path and watcher code is implemented but not exercised
-on those systems yet.
+read, and two separate OS windows follow the focused one. A WSL workspace is reported as local by
+Orca; the canvas recognises its `\\wsl.localhost\` / `\\wsl$\` path and says that it cannot read the
+distro's stores, rather than showing an empty canvas. The plugin has been developed and verified
+on macOS; the Windows and Linux path and watcher code is implemented but not exercised on those
+systems yet.
 
 ## Which sessions it shows
 

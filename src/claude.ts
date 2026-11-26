@@ -210,9 +210,27 @@ function readTextTail(file: string, maxBytes = PREFIX_BYTES): string {
   )
 }
 
-/** Claude's project folder name: every character outside [A-Za-z0-9] becomes a dash. */
+const CLAUDE_PROJECT_DIR_MAX = 200
+
+/** Claude's 31x hash of the original path, used only when the encoded name is too long. */
+function claudeProjectDirHash(cwd: string): number {
+  let hash = 0
+  for (let index = 0; index < cwd.length; index += 1) {
+    hash = ((hash << 5) - hash + cwd.charCodeAt(index)) | 0
+  }
+  return hash
+}
+
+/**
+ * Claude truncates a project folder name longer than 200 characters and appends a base-36 hash
+ * of the original path, so a long workspace path would otherwise point at a folder that does not
+ * exist. Keep this in sync with Claude's own project-dir resolver.
+ */
 export function claudeProjectDirName(cwd: string): string {
-  return cwd.replace(/[^A-Za-z0-9]/g, '-')
+  const encoded = cwd.replace(/[^A-Za-z0-9]/g, '-')
+  if (encoded.length <= CLAUDE_PROJECT_DIR_MAX) return encoded
+  const hash = Math.abs(claudeProjectDirHash(cwd)).toString(36)
+  return `${encoded.slice(0, CLAUDE_PROJECT_DIR_MAX)}-${hash}`
 }
 
 /**

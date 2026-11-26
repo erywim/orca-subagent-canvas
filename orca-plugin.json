@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "subagent-canvas",
   "name": "Subagent Canvas",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A live canvas of the subagents in the agent chats on screen: one root per visible chat tab, split panes included. See who is working, models, tokens and the latest activity; click any node for its full details.",
   "author": {
     "name": "erywim",
@@ -11,7 +11,7 @@
   "repository": "https://github.com/erywim/orca-subagent-canvas",
   "license": "MIT",
   "engines": {
-    "orca": ">=1.4.248"
+    "orca": ">=1.4.260"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
