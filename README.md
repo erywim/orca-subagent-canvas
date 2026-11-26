@@ -22,10 +22,10 @@ From a folder:
 orca plugin install /path/to/orca-subagent-plugin
 ```
 
-From a public Git repository:
+From the public Git repository:
 
 ```sh
-orca plugin install <owner>/<repo>
+orca plugin install erywim/orca-subagent-canvas
 ```
 
 Orca asks you to approve the plugin's grants (workspace and agent read, own settings) the first
