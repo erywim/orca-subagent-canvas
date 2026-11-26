@@ -1,0 +1,37 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Subagent Canvas</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header id="header" class="header"></header>
+      <div id="stage" class="stage">
+        <div id="canvas" class="canvas" aria-label="Subagent canvas" tabindex="-1">
+          <div id="world" class="world">
+            <svg id="edges" class="edges" aria-hidden="true"></svg>
+            <div id="nodes" class="nodes"></div>
+          </div>
+          <div id="empty" class="empty" hidden></div>
+          <div id="zoom" class="zoom" role="group" aria-label="Canvas zoom"></div>
+        </div>
+        <div id="sheet-scrim" class="sheet-scrim" hidden></div>
+        <aside
+          id="sheet"
+          class="sheet"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Subagent details"
+          tabindex="-1"
+          hidden
+        ></aside>
+        <div id="picker" class="picker" role="listbox" aria-label="Sessions" hidden></div>
+      </div>
+      <footer id="footer" class="footer"></footer>
+    </div>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

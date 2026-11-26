@@ -1,0 +1,69 @@
+{
+  "manifestVersion": 2,
+  "id": "subagent-canvas",
+  "name": "Subagent Canvas",
+  "version": "0.1.0",
+  "description": "A live canvas of the subagents in the agent chats on screen: one root per visible chat tab, split panes included. See who is working, models, tokens and the latest activity; click any node for its full details.",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "subagent-canvas",
+        "title": "Subagents",
+        "icon": "agent",
+        "entry": "panel/index.html"
+      }
+    ],
+    "events": [
+      {
+        "on": "agent.status.changed"
+      },
+      {
+        "on": "workspace.changed"
+      }
+    ],
+    "settings": [
+      {
+        "key": "dshHome",
+        "title": "DeepSeek Harness folder",
+        "description": "The folder that holds the sessions directory. Empty uses ~/.dsh.",
+        "type": "string",
+        "default": "",
+        "placeholder": "~/.dsh"
+      },
+      {
+        "key": "claudeHome",
+        "title": "Claude Code folder",
+        "description": "The folder that holds the projects directory. Empty uses ~/.claude.",
+        "type": "string",
+        "default": "",
+        "placeholder": "~/.claude"
+      },
+      {
+        "key": "staleAfterSeconds",
+        "title": "Quiet before inactive",
+        "description": "How long a running turn may go without a new transcript entry before the canvas stops calling it active.",
+        "type": "integer",
+        "default": 180,
+        "minimum": 15,
+        "maximum": 3600
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "settings:own"
+    }
+  ]
+}
