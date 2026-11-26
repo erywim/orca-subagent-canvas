@@ -766,7 +766,9 @@ class Engine {
     const nodes = built.flatMap((entry) => entry.graph.nodes)
     const edges = built.flatMap((entry) => entry.graph.edges)
     const rootIds = built.map((entry) => entry.pick.id)
-    const subagents = nodes.filter((node) => node.kind === 'subagent')
+    const subagents = nodes.filter(
+      (node) => node.kind === 'subagent' && node.hidden !== true
+    )
     const active = subagents.filter(
       (node) => node.status === 'working' || node.status === 'blocked'
     )

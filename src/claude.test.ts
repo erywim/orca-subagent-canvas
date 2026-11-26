@@ -312,18 +312,20 @@ test('claude: Workflow labels expose a numbered subagent identity only for subag
   assert.equal(workflowSubagentKey(null), null)
 })
 
-test('claude: a re-run of subagent-3 updates its node instead of adding a duplicate', () => {
+test('claude: Workflow runs become run cards and keep their members hidden', () => {
   const home = mkdtempSync(join(tmpdir(), 'subagent-canvas-claude-reuse-'))
   try {
     const now = Date.now()
     const cwd = '/workspace/workflow-reuse'
     const projectDir = join(home, 'projects', claudeProjectDirName(cwd))
     const sessionId = '88888888-7777-6666-5555-444444444444'
-    const subagentsDir = join(projectDir, sessionId, 'subagents')
+    const sessionDir = join(projectDir, sessionId)
+    const subagentsDir = join(sessionDir, 'subagents')
     const firstRun = join(subagentsDir, 'workflows', 'wf_first')
     const secondRun = join(subagentsDir, 'workflows', 'wf_second')
     mkdirSync(firstRun, { recursive: true })
     mkdirSync(secondRun, { recursive: true })
+    mkdirSync(join(sessionDir, 'workflows'), { recursive: true })
     writeJsonl(join(projectDir, `${sessionId}.jsonl`), [
       {
         type: 'user',
@@ -346,6 +348,7 @@ test('claude: a re-run of subagent-3 updates its node instead of adding a duplic
         JSON.stringify({
           agentType: 'workflow-subagent',
           description,
+          workflowPhase: '生成',
           spawnDepth: 1,
           inWorkflowRun: true
         })
@@ -370,33 +373,91 @@ test('claude: a re-run of subagent-3 updates its node instead of adding a duplic
       ])
     }
 
+    const runFile = (
+      runId: string,
+      summary: string,
+      totalTokens: number,
+      startedAt: number,
+      members: { agentId: string; label: string; state: string; tokens: number }[]
+    ): void => {
+      writeFileSync(
+        join(sessionDir, 'workflows', `${runId}.json`),
+        JSON.stringify({
+          runId,
+          workflowName: runId,
+          summary,
+          status: 'completed',
+          agentCount: members.length,
+          totalTokens,
+          totalToolCalls: 2,
+          durationMs: 4_000,
+          startTime: startedAt,
+          phases: [{ title: '生成' }],
+          workflowProgress: members.map((member, index) => ({
+            type: 'workflow_agent',
+            index: index + 1,
+            label: member.label,
+            phaseTitle: '生成',
+            agentId: member.agentId,
+            state: member.state,
+            tokens: member.tokens
+          }))
+        })
+      )
+    }
+
     agent(firstRun, 'aaaaaaaaaaaaaaaaa', 'subagent-3: 清晨(睡60s)', now - 30_000, 100, 10)
+    // A retry in the same run replaces the earlier subagent-3 card.
+    agent(firstRun, 'eeeeeeeeeeeeeeeee', 'subagent-3: 清晨(重试)', now - 25_000, 50, 5)
     agent(firstRun, 'ccccccccccccccccc', 'verify:panel', now - 28_000, 20, 2)
     agent(secondRun, 'bbbbbbbbbbbbbbbbb', 'subagent-3: 清晨(再输出)', now - 10_000, 40, 8)
     agent(secondRun, 'ddddddddddddddddd', 'verify:panel', now - 8_000, 30, 3)
+    runFile('wf_first', 'First run: morning and sky', 77, now - 30_000, [
+      { agentId: 'aaaaaaaaaaaaaaaaa', label: 'subagent-3: 清晨(睡60s)', state: 'done', tokens: 110 },
+      { agentId: 'eeeeeeeeeeeeeeeee', label: 'subagent-3: 清晨(重试)', state: 'done', tokens: 55 },
+      { agentId: 'ccccccccccccccccc', label: 'verify:panel', state: 'done', tokens: 22 }
+    ])
+    runFile('wf_second', 'Second run: morning and sky again', 81, now - 10_000, [
+      { agentId: 'bbbbbbbbbbbbbbbbb', label: 'subagent-3: 清晨(再输出)', state: 'done', tokens: 48 },
+      { agentId: 'ddddddddddddddddd', label: 'verify:panel', state: 'done', tokens: 33 }
+    ])
 
     const store = new ClaudeStore({ home, now: () => now, staleMs: 120_000 })
     const graph = store.graph(sessionId, { state: 'waiting', title: 'Workflow chat' })
     assert.ok(graph)
-    // Root + one logical subagent-3 + two distinct verify:panel tasks.
-    assert.equal(graph.nodes.length, 4)
-    assert.equal(graph.edges.length, 3)
+    // Root + one card per run + four members kept behind their run cards.
+    assert.equal(graph.nodes.length, 7)
+    assert.equal(graph.edges.length, 6)
     const root = graph.nodes.find((node) => node.id === sessionId)
-    assert.equal(root?.childCount, 3)
-    const merged = graph.nodes.find((node) => node.id === 'bbbbbbbbbbbbbbbbb')
-    assert.ok(merged, 'the latest run represents subagent-3')
-    assert.equal(merged.label, 'subagent-3: 清晨(再输出)')
-    assert.equal(merged.tokens.input, 40)
-    assert.equal(merged.tokens.output, 8)
+    assert.equal(root?.childCount, 2)
+    const first = graph.nodes.find((node) => node.id === 'wf_first')
+    const second = graph.nodes.find((node) => node.id === 'wf_second')
+    assert.ok(first && second)
+    assert.equal(first.label, 'First run: morning and sky')
+    assert.equal(second.label, 'Second run: morning and sky again')
+    assert.equal(first.agentType, 'workflow')
+    assert.equal(first.status, 'done')
+    assert.equal(first.childCount, 2)
+    assert.equal(second.childCount, 2)
+    assert.equal(first.tokens.total, 77)
+    // Members are in the snapshot for the run sheet but never drawn as canvas cards.
+    const retried = graph.nodes.find((node) => node.id === 'eeeeeeeeeeeeeeeee')
+    assert.ok(retried)
+    assert.equal(retried.hidden, true)
+    assert.equal(retried.parentId, 'wf_first')
+    assert.equal(retried.phase, '生成')
     assert.equal(graph.nodes.some((node) => node.id === 'aaaaaaaaaaaaaaaaa'), false)
-    // Both verify:panel agents stay, since their label carries no number.
-    assert.ok(graph.nodes.some((node) => node.id === 'ccccccccccccccccc'))
-    assert.ok(graph.nodes.some((node) => node.id === 'ddddddddddddddddd'))
-    // Detail follows the node that is on the canvas.
-    assert.ok(store.detail(sessionId, 'bbbbbbbbbbbbbbbbb'))
+    // The second run keeps its own subagent-3; runs are not merged with each other.
+    const secondMorning = graph.nodes.find((node) => node.id === 'bbbbbbbbbbbbbbbbb')
+    assert.ok(secondMorning)
+    assert.equal(secondMorning.hidden, true)
+    assert.equal(secondMorning.parentId, 'wf_second')
+    // Detail follows the member that is in the snapshot.
+    assert.ok(store.detail(sessionId, 'eeeeeeeeeeeeeeeee'))
     assert.equal(store.detail(sessionId, 'aaaaaaaaaaaaaaaaa'), null)
-    // The picker counts logical subagents too: one subagent-3 plus two verify tasks.
-    assert.equal(store.choices(cwd)[0]?.subagents, 3)
+    assert.ok(store.detail(sessionId, 'bbbbbbbbbbbbbbbbb'))
+    // The picker counts run cards plus Task subagents, not every member.
+    assert.equal(store.choices(cwd)[0]?.subagents, 2)
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
@@ -462,13 +523,23 @@ test('claude: Workflow agents under subagents/workflows appear as children', () 
     const store = new ClaudeStore({ home, now: () => now, staleMs: 120_000 })
     const graph = store.graph(sessionId, { state: 'working', title: 'Workflow chat' })
     assert.ok(graph)
-    assert.equal(graph.nodes.length, 2)
-    assert.equal(graph.edges.length, 1)
+    // Root + one run card + the member kept behind that card.
+    assert.equal(graph.nodes.length, 3)
+    assert.equal(graph.edges.length, 2)
     const root = graph.nodes.find((node) => node.id === sessionId)
+    const run = graph.nodes.find((node) => node.id === 'wf_test')
     const child = graph.nodes.find((node) => node.id === 'ddddddddddddddddd')
+    assert.ok(run)
     assert.ok(child)
-    assert.equal(child.parentId, sessionId)
-    assert.equal(child.depth, 1)
+    assert.equal(run.parentId, sessionId)
+    assert.equal(run.depth, 1)
+    assert.equal(run.label, 'subagent-3: 清晨')
+    assert.equal(run.agentType, 'workflow')
+    assert.equal(run.status, 'working')
+    assert.equal(run.childCount, 1)
+    assert.equal(child.parentId, 'wf_test')
+    assert.equal(child.depth, 2)
+    assert.equal(child.hidden, true)
     assert.equal(child.label, 'subagent-3: 清晨')
     assert.equal(child.agentType, 'workflow-subagent')
     assert.equal(root?.childCount, 1)

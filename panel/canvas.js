@@ -47,7 +47,9 @@ function structureOf(snapshot, hideFinished, selectedId) {
 
 /** Hide settled cards, but never their ancestors, the root or the open card. */
 function visibleNodes(snapshot, hideFinished, selectedId) {
-  const nodes = snapshot.nodes ?? []
+  // Workflow members are kept in the snapshot so the run's sheet can navigate to them, but
+  // the run card represents them on the canvas.
+  const nodes = (snapshot.nodes ?? []).filter((node) => node.hidden !== true)
   if (!hideFinished) return nodes
   const byId = new Map(nodes.map((node) => [node.id, node]))
   const keep = new Set()

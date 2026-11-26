@@ -1,5 +1,5 @@
-import { closeSync, openSync, readSync, readdirSync, statSync, type Dirent } from 'node:fs'
-import { basename, join, resolve } from 'node:path'
+import { closeSync, openSync, readFileSync, readSync, readdirSync, statSync, type Dirent } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
 import type {
   ActivityItem,
   AgentState,
@@ -104,6 +104,37 @@ type ClaudeMeta = {
   spawnDepth: number | null
   requestShape: string | null
   agentId: string | null
+  workflowPhase: string | null
+}
+
+/** One agent entry in a Workflow run's persisted progress list. */
+type RawWorkflowMember = {
+  type?: unknown
+  label?: unknown
+  phaseTitle?: unknown
+  agentId?: unknown
+  state?: unknown
+  model?: unknown
+  tokens?: unknown
+  durationMs?: unknown
+  startedAt?: unknown
+  resultPreview?: unknown
+}
+
+/** `<session-dir>/workflows/<run>.json`, the run's own persisted summary. */
+type RawWorkflowRun = {
+  runId?: unknown
+  workflowName?: unknown
+  summary?: unknown
+  status?: unknown
+  agentCount?: unknown
+  totalTokens?: unknown
+  totalToolCalls?: unknown
+  durationMs?: unknown
+  startTime?: unknown
+  timestamp?: unknown
+  defaultModel?: unknown
+  workflowProgress?: unknown
 }
 
 type ClaudeRootInfo = {
@@ -198,6 +229,12 @@ export function workflowSubagentKey(label: string | null | undefined): string | 
   if (!match) return null
   const number = Number(match[1])
   return Number.isFinite(number) ? `subagent-${number}` : null
+}
+
+/** The Workflow run a transcript belongs to, from `subagents/workflows/<run>/`. */
+export function workflowRunIdOf(file: string): string | null {
+  const match = /[\\/]subagents[\\/]workflows[\\/]([^\\/]+)[\\/]/.exec(file)
+  return match?.[1] ?? null
 }
 
 class ClaudeTranscript {
@@ -450,6 +487,7 @@ export class ClaudeStore {
   private roots = new Map<string, ClaudeRootInfo>()
   private transcripts = new Map<string, ClaudeTranscript>()
   private metaCache = new Map<string, { stamp: string; meta: ClaudeMeta | null }>()
+  private runCache = new Map<string, { stamp: string; run: RawWorkflowRun | null }>()
   private peekCache = new Map<string, { stamp: string; title: string | null; oneShot: boolean }>()
   private indexedAt = -Infinity
   /**
@@ -628,34 +666,46 @@ export class ClaudeStore {
 
     const subs = this.subagentsOf(root)
     const ids = new Set(subs.map((sub) => sub.id))
-    // Workflow labels can carry a numbered identity (`subagent-3:…`). Re-running that identity
-    // creates a new transcript, but it is the same logical subagent, so draw its latest run
-    // once instead of adding another leaf. Labels without a number (`verify:panel`) stay
-    // separate: they name a role, not one persistent agent.
+    // Workflow agents live under `subagents/workflows/<run>/`. Drawing every member would turn
+    // a run with dozens of agents into a huge chain, so a run is one card; its members stay as
+    // hidden nodes behind the run's sheet, exactly as DeepSeek Harness collapses a run.
+    const runOf = new Map<string, string>()
+    const plain: SubagentInfo[] = []
+    const byRun = new Map<string, SubagentInfo[]>()
+    for (const sub of subs) {
+      const runId = workflowRunIdOf(sub.file)
+      if (!runId) {
+        plain.push(sub)
+        continue
+      }
+      runOf.set(sub.id, runId)
+      let members = byRun.get(runId)
+      if (!members) {
+        members = []
+        byRun.set(runId, members)
+      }
+      members.push(sub)
+    }
     const keyOf = (sub: SubagentInfo): string | null =>
       sub.meta?.agentType === 'workflow-subagent'
         ? workflowSubagentKey(sub.meta.description ?? sub.parsed?.title)
         : null
     const recency = (sub: SubagentInfo): number =>
       sub.parsed?.lastAt ?? sub.parsed?.firstAt ?? sub.mtimeMs
-    const latestByKey = new Map<string, SubagentInfo>()
-    for (const sub of subs) {
-      const key = keyOf(sub)
-      if (!key) continue
-      const previous = latestByKey.get(key)
-      if (!previous || recency(sub) > recency(previous)) latestByKey.set(key, sub)
+    /** Within one run, a retry of `subagent-3` replaces the previous invocation's card. */
+    const logicalMembers = (members: SubagentInfo[]): SubagentInfo[] => {
+      const latest = new Map<string, SubagentInfo>()
+      for (const sub of members) {
+        const key = keyOf(sub)
+        if (!key) continue
+        const previous = latest.get(key)
+        if (!previous || recency(sub) > recency(previous)) latest.set(key, sub)
+      }
+      return members.filter((sub) => {
+        const key = keyOf(sub)
+        return !key || latest.get(key)?.id === sub.id
+      })
     }
-    /** Every agent id -> the id of the node that represents it (its latest run, or itself). */
-    const keptId = new Map<string, string>()
-    for (const sub of subs) {
-      const key = keyOf(sub)
-      keptId.set(sub.id, key ? latestByKey.get(key)?.id ?? sub.id : sub.id)
-    }
-    const sorted = [...subs].sort(
-      (a, b) =>
-        (a.meta?.spawnDepth ?? 1) - (b.meta?.spawnDepth ?? 1) ||
-        (a.parsed?.firstAt ?? a.mtimeMs) - (b.parsed?.firstAt ?? b.mtimeMs)
-    )
     const depthCache = new Map<string, number>()
     const depthOf = (id: string, guard = 0): number => {
       if (depthCache.has(id)) return depthCache.get(id)!
@@ -666,23 +716,19 @@ export class ClaudeStore {
       depthCache.set(id, depth)
       return depth
     }
-    for (const sub of sorted) {
-      if (keptId.get(sub.id) !== sub.id) continue
-      if (nodes.length >= MAX_NODES) {
-        truncated = true
-        break
-      }
+    const subNode = (
+      sub: SubagentInfo,
+      parentId: string,
+      depth: number,
+      hidden: boolean
+    ): NodeSummary => {
       const parsed = sub.parsed
       const meta = sub.meta
-      const rawParent =
-        meta?.parentAgentId && ids.has(meta.parentAgentId) ? meta.parentAgentId : root.id
-      // A parent that was merged into a later run points at that run's node.
-      const parentId = keptId.get(rawParent) ?? rawParent
       const status = this.statusOf(parsed, false, null)
-      const node: NodeSummary = {
+      return {
         id: sub.id,
         parentId,
-        depth: depthOf(sub.id),
+        depth,
         kind: 'subagent',
         label:
           meta?.description ??
@@ -708,10 +754,169 @@ export class ClaudeStore {
         error: oneLine(parsed?.error, 300),
         sessionId: sub.id,
         childCount: 0,
-        activityCount: parsed?.activityCount ?? 0
+        activityCount: parsed?.activityCount ?? 0,
+        hidden,
+        phase: meta?.workflowPhase ?? null
       }
+    }
+
+    const sortedPlain = [...plain].sort(
+      (a, b) =>
+        (a.meta?.spawnDepth ?? 1) - (b.meta?.spawnDepth ?? 1) ||
+        (a.parsed?.firstAt ?? a.mtimeMs) - (b.parsed?.firstAt ?? b.mtimeMs)
+    )
+    for (const sub of sortedPlain) {
+      if (nodes.length >= MAX_NODES) {
+        truncated = true
+        break
+      }
+      const rawParent =
+        sub.meta?.parentAgentId && ids.has(sub.meta.parentAgentId)
+          ? sub.meta.parentAgentId
+          : root.id
+      // A Task subagent delegated by a Workflow member belongs to that member's run card.
+      const parentId = runOf.get(rawParent) ?? rawParent
+      const depth = parentId === rawParent ? depthOf(sub.id) : 2
+      const node = subNode(sub, parentId, depth, false)
       nodes.push(node)
       edges.push({ from: parentId, to: node.id })
+    }
+
+    for (const [runId, members] of byRun) {
+      if (nodes.length >= MAX_NODES) {
+        truncated = true
+        break
+      }
+      const kept = logicalMembers(members)
+      const raw = this.workflowRunFor(root, runId)
+      const progress = Array.isArray(raw?.workflowProgress)
+        ? (raw.workflowProgress.filter(
+            (entry): entry is RawWorkflowMember =>
+              Boolean(entry) && typeof entry === 'object' &&
+              (entry as { type?: unknown }).type === 'workflow_agent'
+          ))
+        : []
+      const statuses = kept.map((sub) => this.statusOf(sub.parsed, false, null))
+      const progressStates = progress
+        .map((entry) => asString(entry.state))
+        .filter((state): state is string => state !== null)
+      const runStatus = asString(raw?.status)
+      let status: AgentState
+      if (
+        runStatus === 'killed' ||
+        runStatus === 'interrupted' ||
+        runStatus === 'cancelled' ||
+        runStatus === 'canceled'
+      ) {
+        status = 'cancelled'
+      } else if (
+        runStatus === 'failed' ||
+        statuses.some((entry) => entry.status === 'failed') ||
+        progressStates.includes('failed')
+      ) {
+        status = 'failed'
+      } else if (
+        statuses.some((entry) => entry.status === 'blocked') ||
+        progressStates.includes('blocked')
+      ) {
+        status = 'blocked'
+      } else if (
+        runStatus === 'running' ||
+        runStatus === 'progress' ||
+        statuses.some((entry) => entry.status === 'working') ||
+        progressStates.some((state) => state === 'progress' || state === 'running' || state === 'working')
+      ) {
+        status = 'working'
+      } else if (
+        runStatus === 'completed' ||
+        (statuses.length > 0 && statuses.every((entry) => entry.status === 'done' || entry.status === 'inactive'))
+      ) {
+        status = 'done'
+      } else {
+        status = statuses[0]?.status ?? 'waiting'
+      }
+      const tokens = { ...EMPTY_TOKENS }
+      let steps = 0
+      let toolCalls = 0
+      let activityCount = 0
+      let firstAt: number | null = null
+      let lastAt: number | null = null
+      let workingSince: number | null = null
+      for (const sub of kept) {
+        const parsed = sub.parsed
+        if (parsed?.tokens) addTokens(tokens, parsed.tokens.input, parsed.tokens.output, parsed.tokens.total)
+        steps += parsed?.assistantMessages ?? 0
+        toolCalls += parsed?.toolCalls ?? 0
+        activityCount += parsed?.activityCount ?? 0
+        if (parsed?.firstAt !== null && parsed?.firstAt !== undefined) {
+          firstAt = firstAt === null ? parsed.firstAt : Math.min(firstAt, parsed.firstAt)
+        }
+        const end = parsed?.lastAt ?? sub.mtimeMs
+        lastAt = lastAt === null ? end : Math.max(lastAt, end)
+      }
+      const rawTotal = asNumber(raw?.totalTokens) ?? 0
+      if (rawTotal > tokens.total) tokens.total = rawTotal
+      const rawToolCalls = asNumber(raw?.totalToolCalls)
+      if (rawToolCalls !== null) toolCalls = rawToolCalls
+      const rawDuration = asNumber(raw?.durationMs)
+      const rawStart = asNumber(raw?.startTime) ?? parseIsoTime(asString(raw?.timestamp))
+      const createdAt = rawStart ?? firstAt
+      const span = firstAt !== null && lastAt !== null ? Math.max(0, lastAt - firstAt) : null
+      const durationMs = rawDuration ?? span
+      const updatedAt =
+        createdAt !== null && durationMs !== null ? createdAt + durationMs : lastAt
+      if (status === 'working') {
+        for (const entry of statuses) {
+          if (entry.status === 'working' && entry.startedAt !== null) {
+            workingSince = workingSince === null ? entry.startedAt : Math.min(workingSince, entry.startedAt)
+          }
+        }
+      }
+      const firstMemberLabel = kept[0]?.meta?.description ?? kept[0]?.parsed?.title ?? null
+      const label =
+        oneLine(asString(raw?.summary), 100) ??
+        oneLine(asString(raw?.workflowName), 100) ??
+        oneLine(firstMemberLabel, 100) ??
+        `Workflow ${runId}`
+      const summary = oneLine(asString(raw?.summary), 220) ?? oneLine(asString(raw?.workflowName), 220)
+      const runNode: NodeSummary = {
+        id: runId,
+        parentId: root.id,
+        depth: 1,
+        kind: 'subagent',
+        label,
+        agentType: 'workflow',
+        provider: 'claude',
+        agentProvider: null,
+        model: asString(raw?.defaultModel) ?? kept[0]?.parsed?.model ?? null,
+        mode: null,
+        effort: null,
+        status,
+        statusStartedAt: workingSince,
+        createdAt,
+        updatedAt,
+        durationMs,
+        tokens,
+        steps,
+        toolCalls,
+        currentTool: null,
+        lastMessage: summary,
+        error: null,
+        sessionId: runId,
+        childCount: 0,
+        activityCount
+      }
+      nodes.push(runNode)
+      edges.push({ from: root.id, to: runId })
+      for (const sub of kept) {
+        if (nodes.length >= MAX_NODES) {
+          truncated = true
+          break
+        }
+        const memberNode = subNode(sub, runId, 2, true)
+        nodes.push(memberNode)
+        edges.push({ from: runId, to: memberNode.id })
+      }
     }
     const childCounts = new Map<string, number>()
     for (const edge of edges) childCounts.set(edge.from, (childCounts.get(edge.from) ?? 0) + 1)
@@ -818,7 +1023,8 @@ export class ClaudeStore {
           parentAgentId: asString(parsed.parentAgentId),
           spawnDepth: asNumber(parsed.spawnDepth),
           requestShape: asString(parsed.requestShape),
-          agentId: asString(parsed.agentId)
+          agentId: asString(parsed.agentId),
+          workflowPhase: asString(parsed.workflowPhase)
         }
       }
     } catch {
@@ -826,6 +1032,28 @@ export class ClaudeStore {
     }
     this.metaCache.set(path, { stamp: key, meta })
     return meta
+  }
+
+  /** The run summary Claude persists beside its transcripts, or null when it is gone. */
+  private workflowRunFor(root: ClaudeRootInfo, runId: string): RawWorkflowRun | null {
+    if (!root.subagentsDir) return null
+    const file = join(dirname(root.subagentsDir), 'workflows', `${runId}.json`)
+    const stamp = statOrNull(file)
+    if (!stamp) return null
+    const key = `${Math.trunc(stamp.mtimeMs)}:${stamp.size}`
+    const cached = this.runCache.get(file)
+    if (cached && cached.stamp === key) return cached.run
+    let run: RawWorkflowRun | null = null
+    try {
+      const parsed = JSON.parse(readFileSync(file, 'utf8')) as unknown
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        run = parsed as RawWorkflowRun
+      }
+    } catch {
+      run = null
+    }
+    this.runCache.set(file, { stamp: key, run })
+    return run
   }
 
   private transcriptFor(file: string): ClaudeTranscript {
@@ -847,23 +1075,16 @@ export class ClaudeStore {
 
   private subagentCount(root: ClaudeRootInfo): number {
     if (!root.subagentsDir) return 0
-    // Count logical subagents, so a re-run of `subagent-3` does not make the picker claim one
-    // more agent than the canvas draws.
-    const seen = new Set<string>()
-    let count = 0
+    // The canvas draws one card per Workflow run, so the picker counts runs plus Task
+    // subagents rather than every member inside a run.
+    const runs = new Set<string>()
+    let plain = 0
     for (const file of this.subagentFiles(root.subagentsDir)) {
-      const meta = this.metaFor(file.replace(/\.jsonl$/, '.meta.json'))
-      const key =
-        meta?.agentType === 'workflow-subagent'
-          ? workflowSubagentKey(meta.description)
-          : null
-      if (key) {
-        if (seen.has(key)) continue
-        seen.add(key)
-      }
-      count += 1
+      const runId = workflowRunIdOf(file)
+      if (runId) runs.add(runId)
+      else plain += 1
     }
-    return count
+    return plain + runs.size
   }
 
   private durationOf(parsed: ParsedClaude | null): number | null {

@@ -180,9 +180,15 @@ export function renderSheet(container, options) {
   const stats = el('div', 'stat-grid')
   stats.appendChild(stat('Status', statusLabel(node.status, node.kind)))
   stats.appendChild(stat('Duration', duration(node.durationMs)))
-  stats.appendChild(stat('Tokens in', tokens(node.tokens?.input ?? 0)))
-  stats.appendChild(stat('Tokens out', tokens(node.tokens?.output ?? 0)))
-  stats.appendChild(stat('Steps', String(node.steps ?? 0)))
+  if (node.agentType === 'workflow') {
+    // A run's members keep their own token split; the card carries the run's total.
+    stats.appendChild(stat('Agents', String(node.childCount ?? 0)))
+    stats.appendChild(stat('Tokens', tokens(node.tokens?.total ?? 0)))
+  } else {
+    stats.appendChild(stat('Tokens in', tokens(node.tokens?.input ?? 0)))
+    stats.appendChild(stat('Tokens out', tokens(node.tokens?.output ?? 0)))
+    stats.appendChild(stat('Steps', String(node.steps ?? 0)))
+  }
   stats.appendChild(stat('Tool calls', String(node.toolCalls ?? 0)))
   stats.appendChild(
     stat('Started', node.createdAt ? relTime(node.createdAt) : '—', {
@@ -201,61 +207,101 @@ export function renderSheet(container, options) {
 
   const message = node.lastMessage ?? detail?.node?.lastMessage ?? null
   const messageSection = el('section', 'sheet-section')
-  messageSection.appendChild(el('h3', 'section-title', 'Latest message'))
+  messageSection.appendChild(
+    el('h3', 'section-title', node.agentType === 'workflow' ? 'Summary' : 'Latest message')
+  )
   const messageBox = el('div', 'message-box')
   messageBox.textContent = message || (loading ? 'Loading…' : 'No assistant text yet.')
   if (!message) messageBox.classList.add('muted')
   messageSection.appendChild(messageBox)
   newBody.appendChild(messageSection)
 
-  const activitySection = el('section', 'sheet-section')
-  const activityHead = el('div', 'section-head')
-  activityHead.appendChild(el('h3', 'section-title', 'Activity'))
-  if (detail?.activity?.length) {
-    activityHead.appendChild(el('span', 'section-count', String(detail.activity.length)))
-  }
-  activitySection.appendChild(activityHead)
-  if (loading && !detail) {
-    const skeleton = el('div', 'skeleton-list')
-    for (let index = 0; index < 4; index += 1) {
-      const row = el('div', 'skeleton-row')
-      row.appendChild(el('span', 'skeleton-dot'))
-      const lines = el('div', 'skeleton-lines')
-      lines.appendChild(el('span', 'skeleton-line w70'))
-      lines.appendChild(el('span', 'skeleton-line w40'))
-      row.appendChild(lines)
-      skeleton.appendChild(row)
+  if (node.agentType !== 'workflow') {
+    const activitySection = el('section', 'sheet-section')
+    const activityHead = el('div', 'section-head')
+    activityHead.appendChild(el('h3', 'section-title', 'Activity'))
+    if (detail?.activity?.length) {
+      activityHead.appendChild(el('span', 'section-count', String(detail.activity.length)))
     }
-    activitySection.appendChild(skeleton)
-  } else if (detail?.activity?.length) {
-    const list = el('div', 'activity')
-    const ordered = [...detail.activity].reverse()
-    ordered.forEach((item, index) => list.appendChild(renderActivityItem(item, index)))
-    activitySection.appendChild(list)
-  } else {
-    activitySection.appendChild(
-      el('div', 'muted small pad', loading ? 'Loading activity…' : 'No activity recorded yet.')
-    )
+    activitySection.appendChild(activityHead)
+    if (loading && !detail) {
+      const skeleton = el('div', 'skeleton-list')
+      for (let index = 0; index < 4; index += 1) {
+        const row = el('div', 'skeleton-row')
+        row.appendChild(el('span', 'skeleton-dot'))
+        const lines = el('div', 'skeleton-lines')
+        lines.appendChild(el('span', 'skeleton-line w70'))
+        lines.appendChild(el('span', 'skeleton-line w40'))
+        row.appendChild(lines)
+        skeleton.appendChild(row)
+      }
+      activitySection.appendChild(skeleton)
+    } else if (detail?.activity?.length) {
+      const list = el('div', 'activity')
+      const ordered = [...detail.activity].reverse()
+      ordered.forEach((item, index) => list.appendChild(renderActivityItem(item, index)))
+      activitySection.appendChild(list)
+    } else {
+      activitySection.appendChild(
+        el('div', 'muted small pad', loading ? 'Loading activity…' : 'No activity recorded yet.')
+      )
+    }
+    newBody.appendChild(activitySection)
   }
-  newBody.appendChild(activitySection)
 
   const children = childrenOf(snapshot, node.id)
   if (children.length > 0) {
     const section = el('section', 'sheet-section')
-    section.appendChild(el('h3', 'section-title', `Subagents (${children.length})`))
-    const list = el('div', 'child-list')
-    for (const child of children) {
+    section.appendChild(
+      el(
+        'h3',
+        'section-title',
+        `${node.agentType === 'workflow' ? 'Agents' : 'Subagents'} (${children.length})`
+      )
+    )
+    const memberRow = (child) => {
       const row = el('button', 'child-row')
       row.type = 'button'
       row.dataset.focus = `child:${child.id}`
       row.appendChild(el('span', `status-dot status-${child.status}`))
       const text = el('span', 'child-text')
       text.appendChild(el('span', 'child-label', child.label))
-      text.appendChild(el('span', 'child-sub', `${roleOf(child)} · ${statusLabel(child.status, child.kind)}`))
+      text.appendChild(
+        el('span', 'child-sub', `${roleOf(child)} · ${statusLabel(child.status, child.kind)}`)
+      )
       row.appendChild(text)
       row.appendChild(icon('chevron', 12))
       row.addEventListener('click', () => onNavigate(child.id))
-      list.appendChild(row)
+      return row
+    }
+    const list = el('div', 'child-list')
+    if (node.agentType === 'workflow') {
+      // Mirror a Workflow run's own shape: phase groups with their members. A member without
+      // a phase falls under a neutral heading.
+      const groups = new Map()
+      for (const child of children) {
+        const phase = typeof child.phase === 'string' ? child.phase.trim() : ''
+        const key = phase || ''
+        if (!groups.has(key)) groups.set(key, [])
+        groups.get(key).push(child)
+      }
+      if (groups.size > 1 || (groups.size === 1 && !groups.has(''))) {
+        for (const [phase, members] of groups) {
+          const block = el('div', 'phase-block')
+          const head = el('div', 'phase-head')
+          head.appendChild(el('span', 'phase-title', phase || 'Agents'))
+          head.appendChild(el('span', 'phase-count', String(members.length)))
+          block.appendChild(head)
+          const rows = el('div', 'phase-members')
+          for (const child of members) rows.appendChild(memberRow(child))
+          block.appendChild(rows)
+          list.appendChild(block)
+        }
+      } else {
+        for (const child of children) list.appendChild(memberRow(child))
+      }
+    } else {
+      for (const child of children) list.appendChild(memberRow(child))
     }
     section.appendChild(list)
     newBody.appendChild(section)
@@ -263,10 +309,12 @@ export function renderSheet(container, options) {
 
   const meta = el('section', 'sheet-section sheet-meta')
   const metaHead = el('div', 'section-head')
-  metaHead.appendChild(el('h3', 'section-title', 'Session'))
+  metaHead.appendChild(el('h3', 'section-title', node.agentType === 'workflow' ? 'Workflow' : 'Session'))
   meta.appendChild(metaHead)
   const sessionRow = el('div', 'meta-row')
-  sessionRow.appendChild(el('span', 'meta-key', 'Session ID'))
+  sessionRow.appendChild(
+    el('span', 'meta-key', node.agentType === 'workflow' ? 'Run ID' : 'Session ID')
+  )
   sessionRow.appendChild(el('code', 'meta-value', node.sessionId))
   sessionRow.appendChild(copyButton(node.sessionId, 'copy:session'))
   meta.appendChild(sessionRow)
@@ -295,7 +343,7 @@ export function renderSheet(container, options) {
     transcriptRow.appendChild(copyButton(detail.transcriptPath, 'copy:transcript'))
     meta.appendChild(transcriptRow)
   }
-  if (detail?.turnCount !== undefined) {
+  if (detail?.turnCount !== undefined && node.agentType !== 'workflow') {
     const turnsRow = el('div', 'meta-row')
     turnsRow.appendChild(el('span', 'meta-key', 'Turns'))
     turnsRow.appendChild(el('span', 'meta-value', String(detail.turnCount)))

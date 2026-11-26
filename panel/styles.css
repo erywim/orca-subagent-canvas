@@ -1352,6 +1352,43 @@ button {
   gap: 2px;
 }
 
+.phase-block {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.phase-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 2px 1px;
+  color: var(--muted-fg);
+  font-size: 9.5px;
+  line-height: 14px;
+}
+
+.phase-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.phase-count {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+
+.phase-members {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 9px;
+}
+
 .child-row {
   display: flex;
   align-items: center;

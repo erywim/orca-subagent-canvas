@@ -5,8 +5,10 @@ per visible chat tab. Split panes therefore get one root each — background tab
 canvas. It reads DeepSeek Harness (`~/.dsh`) and Claude Code (`~/.claude`) session logs
 directly; it never asks an agent for anything.
 
-- One card per session and subagent, with status, model, elapsed time, tokens and current tool.
-- Click a card for the full activity timeline, token split, transcript path and nested agents.
+- One card per session, Task subagent and Workflow run, with status, model, elapsed time,
+  tokens and agent counts.
+- Click a session or subagent card for its activity timeline; click a Workflow card for its
+  phases and member agents, then any member for that agent's transcript.
 - Live updates are push-driven: Orca events plus OS file notifications, with a slow safety poll.
 - Pan/pinch/zoom, fit, a hide-finished filter, and a responsive vertical tree in narrow sidebars.
 
@@ -60,10 +62,12 @@ Session History. The session button can pin a single session from the full recen
 canvas then shows just that tree) or return to the chats on screen. Pinning clears when the
 workspace changes.
 
-A Workflow agent whose label carries a numbered identity (`subagent-3:清晨(再输出)`) is drawn
-once: a later run of `subagent-3` updates that node with its latest transcript instead of adding
-a duplicate. Labels without a number (`verify:panel`) name a kind of task, not one persistent
-agent, so those runs stay separate.
+A Claude Workflow run is drawn as **one card**, not one card per agent: the card carries the
+run's own summary, status, duration, tokens and agent count. Clicking it opens the run's phases
+(`Review`, `Verify`, …) and their members; clicking a member opens that agent's transcript. This
+mirrors DeepSeek Harness, which renders a workflow run as a collapsible node and keeps completed
+levels collapsed instead of producing a long chain. A retried `subagent-N` inside one run
+replaces its earlier invocation, so the member list has one row per numbered agent.
 
 ## Refresh
 

@@ -81,6 +81,7 @@ export function roleOf(node) {
   if (node.kind === 'session') return providerLabel(node.provider)
   const type = node.agentType
   if (!type || type === 'subagent' || type === 'dsh' || type === 'claude') return 'Subagent'
+  if (type === 'workflow') return 'Workflow'
   if (type === 'continuable' || type === 'one-shot') return 'Subagent'
   return type
 }
