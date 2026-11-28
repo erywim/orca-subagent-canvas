@@ -309,6 +309,10 @@ button {
   cursor: grab;
   touch-action: none;
   outline: none;
+  /* The canvas is a pannable surface, not a document: dragging from the background must not
+     start a text selection across the cards. The detail sheet stays selectable. */
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .canvas.dragging {
