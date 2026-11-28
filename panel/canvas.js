@@ -1,4 +1,4 @@
-import { duration, metaLine, statusLabel, tokens } from './format.js'
+import { duration, metaLine, modelShort, statusLabel, tokens } from './format.js'
 import { icon } from './icons.js'
 
 /**
@@ -33,28 +33,53 @@ function rootIdsOf(snapshot) {
   return snapshot.rootId ? [snapshot.rootId] : []
 }
 
-function structureOf(snapshot, hideFinished, selectedId) {
-  const visible = visibleNodes(snapshot, hideFinished, selectedId)
+function structureOf(snapshot, hideFinished, selectedId, expandedWorkflows) {
+  const visible = visibleNodes(snapshot, hideFinished, selectedId, expandedWorkflows)
   return `${snapshot.provider ?? ''}|${rootIdsOf(snapshot).join(',')}|${snapshot.totalCount ?? 0}|${
     snapshot.error ? 1 : 0
   }|${snapshot.notice ? 1 : 0}|${hideFinished ? 1 : 0}|${
     hideFinished ? selectedId ?? '' : ''
-  }|${visible
+  }|${[...expandedWorkflows].sort().join(',')}|${visible
     .map((node) => node.id)
     .sort()
     .join(',')}`
 }
 
+/** True when a Workflow run keeps member cards behind its collapsed card. */
+function hasHiddenMembers(snapshot, id) {
+  return (snapshot?.nodes ?? []).some((node) => node.parentId === id && node.hidden === true)
+}
+
 /** Hide settled cards, but never their ancestors, the root or the open card. */
-function visibleNodes(snapshot, hideFinished, selectedId) {
-  // Workflow members are kept in the snapshot so the run's sheet can navigate to them, but
-  // the run card represents them on the canvas.
-  const nodes = (snapshot.nodes ?? []).filter((node) => node.hidden !== true)
+function visibleNodes(snapshot, hideFinished, selectedId, expandedWorkflows = new Set()) {
+  const all = snapshot.nodes ?? []
+  const byId = new Map(all.map((node) => [node.id, node]))
+  // A Workflow member is drawn only while its run card is expanded. The run card represents
+  // the whole run otherwise, exactly as DeepSeek Harness collapses a workflow.
+  const underExpandedRun = (node) => {
+    let cursor = node
+    let guard = 0
+    while (cursor?.parentId && guard < 64) {
+      const parent = byId.get(cursor.parentId)
+      if (!parent) return false
+      if (parent.agentType === 'workflow' && expandedWorkflows.has(parent.id)) return true
+      cursor = parent
+      guard += 1
+    }
+    return false
+  }
+  const nodes = all.filter((node) => node.hidden !== true || underExpandedRun(node))
   if (!hideFinished) return nodes
-  const byId = new Map(nodes.map((node) => [node.id, node]))
   const keep = new Set()
   for (const node of nodes) {
-    if (node.kind === 'session' || STATUS_ORDER.has(node.status) || node.id === selectedId) {
+    // A run the person expanded shows its whole subtree even when the filter hides finished
+    // cards; otherwise expanding a finished run would look like it did nothing.
+    if (
+      node.kind === 'session' ||
+      underExpandedRun(node) ||
+      STATUS_ORDER.has(node.status) ||
+      node.id === selectedId
+    ) {
       keep.add(node.id)
     }
   }
@@ -72,10 +97,11 @@ function visibleNodes(snapshot, hideFinished, selectedId) {
   return nodes.filter((node) => keep.has(node.id))
 }
 
-export function createCanvasView({ canvas, world, edgeLayer, nodeLayer, onSelect }) {
+export function createCanvasView({ canvas, world, edgeLayer, nodeLayer, onSelect, onToggleWorkflow }) {
   let snapshot = null
   let hideFinished = false
   let selectedId = null
+  let expandedWorkflows = new Set()
   let signature = ''
   let layout = emptyLayout()
   let mode = 'horizontal'
@@ -96,14 +122,18 @@ export function createCanvasView({ canvas, world, edgeLayer, nodeLayer, onSelect
     snapshot = next
     hideFinished = options.hideFinished === true
     selectedId = options.selectedId ?? null
-    lastOptions = { hideFinished, selectedId }
+    expandedWorkflows =
+      options.expandedWorkflows instanceof Set
+        ? new Set(options.expandedWorkflows)
+        : new Set(options.expandedWorkflows ?? [])
+    lastOptions = { hideFinished, selectedId, expandedWorkflows }
     const nextMode = canvas.getBoundingClientRect().width < VERTICAL_MAX_WIDTH ? 'vertical' : 'horizontal'
     const modeChanged = nextMode !== mode
     mode = nextMode
-    const signatureNext = `${mode}|${structureOf(snapshot, hideFinished, selectedId)}`
+    const signatureNext = `${mode}|${structureOf(snapshot, hideFinished, selectedId, expandedWorkflows)}`
     if (modeChanged || signatureNext !== signature) {
       signature = signatureNext
-      layout = computeLayout(snapshot, hideFinished, selectedId, mode)
+      layout = computeLayout(snapshot, hideFinished, selectedId, mode, expandedWorkflows)
       world.style.width = `${layout.width}px`
       world.style.height = `${layout.height}px`
       edgeLayer.setAttribute('width', String(layout.width))
@@ -127,18 +157,18 @@ export function createCanvasView({ canvas, world, edgeLayer, nodeLayer, onSelect
 
   function select(id) {
     selectedId = id
-    for (const [nodeId, element] of nodeEls) {
-      element.classList.toggle('selected', nodeId === id)
+    for (const [nodeId, entry] of nodeEls) {
+      entry.root.classList.toggle('selected', nodeId === id)
     }
   }
 
   function nodeElement(id) {
-    return nodeEls.get(id) ?? null
+    return nodeEls.get(id)?.button ?? null
   }
 
   /** One tree per open session: every session root keeps its own children. */
-  function forestParts(current, hide, selected) {
-    const nodes = visibleNodes(current, hide, selected)
+  function forestParts(current, hide, selected, expanded) {
+    const nodes = visibleNodes(current, hide, selected, expanded)
     if (nodes.length === 0) return null
     const byId = new Map(nodes.map((node) => [node.id, node]))
     const roots = []
@@ -197,8 +227,8 @@ export function createCanvasView({ canvas, world, edgeLayer, nodeLayer, onSelect
     return edges
   }
 
-  function computeLayout(current, hide, selected, layoutMode) {
-    const parts = forestParts(current, hide, selected)
+  function computeLayout(current, hide, selected, layoutMode, expanded) {
+    const parts = forestParts(current, hide, selected, expanded)
     if (!parts) return emptyLayout()
     const { nodes, byId, roots, rootSet, children, showGhost } = parts
     const positions = new Map()
@@ -318,17 +348,17 @@ export function createCanvasView({ canvas, world, edgeLayer, nodeLayer, onSelect
   function updateAll() {
     for (const id of layout.positions.keys()) {
       if (id === GHOST_ID) continue
-      const element = nodeEls.get(id)
-      if (element) updateNodeElement(element, id)
+      const entry = nodeEls.get(id)
+      if (entry) updateNodeElement(entry, id)
     }
     updateEdges()
   }
 
   function renderNodes() {
     const needed = new Set([...layout.positions.keys()])
-    for (const [id, element] of nodeEls) {
+    for (const [id, entry] of nodeEls) {
       if (!needed.has(id)) {
-        element.remove()
+        entry.root.remove()
         nodeEls.delete(id)
       }
     }
@@ -338,13 +368,13 @@ export function createCanvasView({ canvas, world, edgeLayer, nodeLayer, onSelect
     }
     for (const id of layout.positions.keys()) {
       if (id === GHOST_ID) continue
-      let element = nodeEls.get(id)
-      if (!element) {
-        element = createNodeElement()
-        nodeLayer.appendChild(element)
-        nodeEls.set(id, element)
+      let entry = nodeEls.get(id)
+      if (!entry) {
+        entry = createNodeElement()
+        nodeLayer.appendChild(entry.root)
+        nodeEls.set(id, entry)
       }
-      updateNodeElement(element, id)
+      updateNodeElement(entry, id)
     }
     if (layout.ghost) {
       ghostEl = document.createElement('div')
@@ -368,7 +398,22 @@ export function createCanvasView({ canvas, world, edgeLayer, nodeLayer, onSelect
     }
   }
 
+  function nodeById(id) {
+    return snapshot?.nodes?.find((node) => node.id === id) ?? null
+  }
+
+  /** A Workflow card toggles in place; every other card opens its detail sheet. */
+  function isExpandable(node) {
+    return (
+      node.agentType === 'workflow' &&
+      typeof onToggleWorkflow === 'function' &&
+      hasHiddenMembers(snapshot, node.id)
+    )
+  }
+
   function createNodeElement() {
+    const root = document.createElement('div')
+    root.className = 'node-wrap'
     const button = document.createElement('button')
     button.type = 'button'
     button.className = 'node'
@@ -386,49 +431,84 @@ export function createCanvasView({ canvas, world, edgeLayer, nodeLayer, onSelect
     const count = document.createElement('span')
     count.className = 'node-count'
     button.append(head, role, meta, count)
+    const detail = document.createElement('button')
+    detail.type = 'button'
+    detail.className = 'node-detail'
+    detail.hidden = true
+    detail.appendChild(icon('info', 12))
     button.addEventListener('click', (event) => {
       event.stopPropagation()
       if (suppressClick) {
         suppressClick = false
         return
       }
-      onSelect(button.dataset.id ?? null)
+      const id = root.dataset.id ?? null
+      const node = id ? nodeById(id) : null
+      if (node && isExpandable(node)) {
+        onToggleWorkflow(id)
+        return
+      }
+      onSelect(id)
     })
     button.addEventListener('pointerdown', (event) => {
       event.stopPropagation()
     })
-    return button
+    detail.addEventListener('click', (event) => {
+      event.stopPropagation()
+      if (suppressClick) {
+        suppressClick = false
+        return
+      }
+      onSelect(root.dataset.id ?? null)
+    })
+    detail.addEventListener('pointerdown', (event) => {
+      event.stopPropagation()
+    })
+    root.append(button, detail)
+    return { root, button, detail }
   }
 
-  function nodeById(id) {
-    return snapshot?.nodes?.find((node) => node.id === id) ?? null
-  }
-
-  function updateNodeElement(element, id) {
+  function updateNodeElement(entry, id) {
+    const { root, button, detail } = entry
     const node = nodeById(id)
     const position = layout.positions.get(id)
     if (!node || !position) return
-    element.dataset.id = id
-    element.className = [
+    const expandable = isExpandable(node)
+    const expanded = expandable && expandedWorkflows.has(id)
+    root.dataset.id = id
+    root.className = ['node-wrap', selectedId === id ? 'selected' : ''].filter(Boolean).join(' ')
+    root.style.left = `${position.x}px`
+    root.style.top = `${position.y}px`
+    root.style.width = `${position.w}px`
+    root.style.height = `${position.h}px`
+    button.dataset.id = id
+    button.className = [
       'node',
       node.kind === 'session' ? 'kind-session' : 'kind-subagent',
       `status-${node.status}`,
-      selectedId === id ? 'selected' : ''
+      expandable ? 'expandable' : '',
+      expanded ? 'expanded' : ''
     ]
       .filter(Boolean)
       .join(' ')
-    element.style.left = `${position.x}px`
-    element.style.top = `${position.y}px`
-    element.style.width = `${position.w}px`
-    element.style.height = `${position.h}px`
-    element.title = `${node.label}\n${statusLabel(node.status, node.kind)}${node.model ? ` · ${node.model}` : ''}`
-    element.setAttribute(
+    const action = expandable ? (expanded ? 'Click to collapse' : 'Click to expand') : null
+    button.title = `${node.label}\n${statusLabel(node.status, node.kind)}${node.model ? ` · ${node.model}` : ''}${
+      action ? `\n${action} its subagents` : ''
+    }`
+    button.setAttribute(
       'aria-label',
-      `${node.label}, ${statusLabel(node.status, node.kind)}${node.kind === 'session' ? ', session' : ''}`
+      `${node.label}, ${statusLabel(node.status, node.kind)}${node.kind === 'session' ? ', session' : ''}${
+        expandable ? `, ${expanded ? 'expanded' : 'collapsed'}` : ''
+      }`
     )
-    const label = element.querySelector('.node-label')
+    if (expandable) button.setAttribute('aria-expanded', String(expanded))
+    else button.removeAttribute('aria-expanded')
+    detail.hidden = !expandable
+    detail.title = 'Run details'
+    detail.setAttribute('aria-label', `Open details for ${node.label}`)
+    const label = button.querySelector('.node-label')
     if (label) label.textContent = node.label
-    const role = element.querySelector('.node-role')
+    const role = button.querySelector('.node-role')
     if (role) {
       role.textContent = ''
       const glyph = document.createElement('span')
@@ -436,19 +516,29 @@ export function createCanvasView({ canvas, world, edgeLayer, nodeLayer, onSelect
       glyph.appendChild(icon(node.kind === 'session' ? (node.provider === 'dsh' ? 'bot' : 'agent') : 'node', 11))
       const text = document.createElement('span')
       text.className = 'role-text'
-      text.textContent = metaLine(node)
+      text.textContent =
+        node.hidden === true && node.phase
+          ? [node.phase, modelShort(node.model)].filter(Boolean).join(' · ')
+          : metaLine(node)
       role.append(glyph, text)
     }
-    const dot = element.querySelector('.status-dot')
+    const dot = button.querySelector('.status-dot')
     if (dot) {
       dot.className = `status-dot status-${node.status}`
       dot.title = statusLabel(node.status, node.kind)
     }
-    const meta = element.querySelector('.node-meta')
+    const meta = button.querySelector('.node-meta')
     if (meta) renderMeta(meta, node)
-    const count = element.querySelector('.node-count')
+    const count = button.querySelector('.node-count')
     if (count) {
-      if (node.childCount > 0 && node.kind === 'subagent') {
+      if (expandable) {
+        count.textContent = ''
+        count.appendChild(icon('chevron', 10))
+        const value = document.createElement('span')
+        value.textContent = String(node.childCount ?? 0)
+        count.appendChild(value)
+        count.hidden = false
+      } else if (node.childCount > 0 && node.kind === 'subagent') {
         count.textContent = ''
         count.appendChild(icon('branch', 10))
         const value = document.createElement('span')
@@ -639,7 +729,8 @@ export function createCanvasView({ canvas, world, edgeLayer, nodeLayer, onSelect
 
   canvas.addEventListener('pointerdown', (event) => {
     if (event.button !== 0) return
-    if (event.target.closest('.node') || event.target.closest('.zoom')) return
+    if (event.target.closest('.node') || event.target.closest('.node-detail') || event.target.closest('.zoom'))
+      return
     drag = { x: event.clientX, y: event.clientY, tx: transform.x, ty: transform.y, moved: false }
     canvas.setPointerCapture?.(event.pointerId)
     canvas.classList.add('dragging')
@@ -678,7 +769,7 @@ export function createCanvasView({ canvas, world, edgeLayer, nodeLayer, onSelect
   canvas.addEventListener('pointerup', endDrag)
   canvas.addEventListener('pointercancel', endDrag)
   canvas.addEventListener('dblclick', (event) => {
-    if (event.target.closest('.node')) return
+    if (event.target.closest('.node') || event.target.closest('.node-detail')) return
     fit()
   })
 

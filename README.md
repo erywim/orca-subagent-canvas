@@ -7,8 +7,9 @@ directly; it never asks an agent for anything.
 
 - One card per session, Task subagent and Workflow run, with status, model, elapsed time,
   tokens and agent counts.
-- Click a session or subagent card for its activity timeline; click a Workflow card for its
-  phases and member agents, then any member for that agent's transcript.
+- Click a session or subagent card for its activity timeline. Click a Workflow card to expand or
+  collapse its member agents in place; its details button opens the run's phases and member list,
+  and any member opens that agent's transcript.
 - Live updates are push-driven: Orca events plus OS file notifications, with a slow safety poll.
 - Pan/pinch/zoom, fit, a hide-finished filter, and a responsive vertical tree in narrow sidebars.
 
@@ -65,11 +66,13 @@ canvas then shows just that tree) or return to the chats on screen. Pinning clea
 workspace changes.
 
 A Claude Workflow run is drawn as **one card**, not one card per agent: the card carries the
-run's own summary, status, duration, tokens and agent count. Clicking it opens the run's phases
-(`Review`, `Verify`, …) and their members; clicking a member opens that agent's transcript. This
-mirrors DeepSeek Harness, which renders a workflow run as a collapsible node and keeps completed
-levels collapsed instead of producing a long chain. A retried `subagent-N` inside one run
-replaces its earlier invocation, so the member list has one row per numbered agent.
+run's own summary, status, duration, tokens and agent count. Click the card to expand its member
+agents in place and click again to collapse them; the small ⓘ button opens the run's phases
+(`Review`, `Verify`, …) and member list, and clicking a member opens that agent's transcript. An expanded run shows its whole subtree even while the hide-finished filter is on;
+collapse it to hide the finished parts again. This mirrors DeepSeek Harness, which renders a workflow run as a
+collapsible node and keeps completed levels collapsed instead of producing a long chain. A
+retried `subagent-N` inside one run replaces its earlier invocation, so the member list has one
+row per numbered agent.
 
 ## Refresh
 

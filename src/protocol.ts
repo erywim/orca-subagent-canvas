@@ -71,7 +71,7 @@ export type NodeSummary = {
   sessionId: string
   childCount: number
   activityCount: number
-  /** A Workflow member kept for the run's sheet; the canvas draws its run card instead. */
+  /** A Workflow member: the run card draws it when expanded and its sheet can navigate to it. */
   hidden?: boolean
   /** The Workflow phase the member ran in, when the run recorded one. */
   phase?: string | null

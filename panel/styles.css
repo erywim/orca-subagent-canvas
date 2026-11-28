@@ -368,6 +368,17 @@ button {
 
 /* ---------------------------------------------------------------- nodes */
 
+.node-wrap {
+  position: absolute;
+}
+
+.node-wrap > .node {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
 .node {
   position: absolute;
   display: flex;
@@ -403,7 +414,8 @@ button {
   outline-offset: 1px;
 }
 
-.node.selected {
+.node.selected,
+.node-wrap.selected > .node {
   border-color: var(--primary);
   box-shadow:
     0 0 0 2px color-mix(in srgb, var(--primary) 25%, transparent),
@@ -560,6 +572,65 @@ button {
 }
 
 .node-count[hidden] {
+  display: none;
+}
+
+.node.expandable .node-head {
+  padding-right: 30px;
+}
+
+.node.expandable .node-count {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--primary) 10%, var(--muted));
+}
+
+.node.expandable .node-count svg {
+  transform: rotate(-90deg);
+  transition: transform 0.14s ease;
+}
+
+.node.expandable.expanded .node-count svg {
+  transform: rotate(0deg);
+}
+
+.node.expandable .node-meta {
+  padding-right: 24px;
+}
+
+.node-detail {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--card) 82%, transparent);
+  color: var(--muted-fg);
+  cursor: pointer;
+  opacity: 0.82;
+  transition:
+    color 0.12s ease,
+    border-color 0.12s ease,
+    opacity 0.12s ease;
+}
+
+.node-detail:hover {
+  color: var(--fg);
+  border-color: color-mix(in srgb, var(--primary) 45%, var(--border));
+  opacity: 1;
+}
+
+.node-detail:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.node-detail[hidden] {
   display: none;
 }
 

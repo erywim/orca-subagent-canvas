@@ -82,6 +82,7 @@ export function roleOf(node) {
   const type = node.agentType
   if (!type || type === 'subagent' || type === 'dsh' || type === 'claude') return 'Subagent'
   if (type === 'workflow') return 'Workflow'
+  if (type === 'workflow-subagent') return 'Agent'
   if (type === 'continuable' || type === 'one-shot') return 'Subagent'
   return type
 }

@@ -40,6 +40,8 @@ const state = {
   detailError: null,
   sheetOpen: false,
   pickerOpen: false,
+  /** Workflow run cards the person opened in place; members stay in the snapshot either way. */
+  expandedWorkflows: new Set(),
   hideFinished: readHidePreference(),
   connected: true,
   connectionError: null,
@@ -209,7 +211,8 @@ function buildStageChrome() {
     nodeLayer: refs.nodes,
     onSelect: (id) => {
       if (id) openSheet(id)
-    }
+    },
+    onToggleWorkflow: (id) => toggleWorkflow(id)
   })
 
   refs.scrim.addEventListener('click', closeSheet)
@@ -330,6 +333,7 @@ function applySnapshot(snapshot, request = null) {
     closePicker()
     state.pinned = null
     state.selectedId = null
+    state.expandedWorkflows.clear()
     // This answer was fetched for the previous workspace (and possibly its pin). Showing it
     // under the new workspace would draw the wrong tree, so fetch again instead.
     if (request?.pinned) {
@@ -340,6 +344,7 @@ function applySnapshot(snapshot, request = null) {
   }
   state.workspaceKey = nextWorkspace
   state.snapshot = snapshot
+  pruneExpandedWorkflows(snapshot)
   if (!snapshot) {
     render()
     return
@@ -360,6 +365,40 @@ function applySnapshot(snapshot, request = null) {
 
 function findNode(id) {
   return state.snapshot?.nodes?.find((node) => node.id === id) ?? null
+}
+
+/** The Workflow run card a hidden member belongs to, for opening it on the canvas. */
+function workflowAncestorOf(node) {
+  let cursor = node
+  const guard = new Set()
+  while (cursor?.parentId && !guard.has(cursor.id)) {
+    guard.add(cursor.id)
+    const parent = findNode(cursor.parentId)
+    if (!parent) return null
+    if (parent.agentType === 'workflow') return parent
+    cursor = parent
+  }
+  return null
+}
+
+/** Expansion lasts while the run exists, but a run that left the snapshot must not linger. */
+function pruneExpandedWorkflows(snapshot) {
+  const workflows = new Set(
+    (snapshot?.nodes ?? [])
+      .filter((node) => node.agentType === 'workflow')
+      .map((node) => node.id)
+  )
+  for (const id of state.expandedWorkflows) {
+    if (!workflows.has(id)) state.expandedWorkflows.delete(id)
+  }
+}
+
+function toggleWorkflow(id) {
+  const node = findNode(id)
+  if (!node || node.agentType !== 'workflow') return
+  if (state.expandedWorkflows.has(id)) state.expandedWorkflows.delete(id)
+  else state.expandedWorkflows.add(id)
+  renderCanvas()
 }
 
 function rootNodes() {
@@ -409,7 +448,8 @@ function render() {
 function renderCanvas() {
   canvasView.update(state.snapshot ?? { nodes: [], edges: [] }, {
     hideFinished: state.hideFinished,
-    selectedId: state.selectedId
+    selectedId: state.selectedId,
+    expandedWorkflows: state.expandedWorkflows
   })
 }
 
@@ -715,6 +755,13 @@ function openSheet(id) {
   const node = findNode(id)
   if (!node) return
   state.selectedId = id
+  // A member chosen from the run's sheet lives behind a collapsed run card; open the card so
+  // the selected member is visible on the canvas too.
+  const run = node.hidden === true ? workflowAncestorOf(node) : null
+  if (run) {
+    state.expandedWorkflows.add(run.id)
+    renderCanvas()
+  }
   state.sheetOpen = true
   state.detail = null
   state.detailError = null

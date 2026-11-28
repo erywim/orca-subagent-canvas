@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "subagent-canvas",
   "name": "Subagent Canvas",
-  "version": "0.1.1",
-  "description": "A live canvas of the subagents in the agent chats on screen: one root per visible chat tab, split panes included. See who is working, models, tokens and the latest activity; click any node for its full details.",
+  "version": "0.1.2",
+  "description": "A live canvas of the subagents in the agent chats on screen: one root per visible chat tab, split panes included. See who is working, models, tokens and the latest activity; expand a Workflow run in place and open any card's details.",
   "author": {
     "name": "erywim",
     "url": "https://github.com/erywim"
